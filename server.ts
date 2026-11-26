@@ -464,7 +464,12 @@ async function startServer() {
       res.json(result);
     } catch (err: unknown) {
       const msg = (err as Error).message || 'Error al consultar el asistente.';
-      const status = msg.includes('GEMINI_API_KEY') ? 503 : 500;
+      const status =
+        msg.includes('GEMINI_API_KEY') || msg.includes('503')
+          ? 503
+          : msg.includes('429')
+          ? 429
+          : 500;
       res.status(status).json({ error: msg });
     }
   });

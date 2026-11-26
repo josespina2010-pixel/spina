@@ -188,6 +188,87 @@ async function executeToolCall(
   return { error: `Herramienta desconocida: ${name}` };
 }
 
+const GEMINI_MODELS = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'] as const;
+
+function isTransientGeminiError(err: unknown): boolean {
+  const anyErr = err as { status?: number; code?: number; message?: string };
+  const status = anyErr?.status ?? anyErr?.code;
+  const msg = String(anyErr?.message || err || '').toLowerCase();
+  return (
+    status === 503 ||
+    status === 429 ||
+    status === 500 ||
+    msg.includes('503') ||
+    msg.includes('unavailable') ||
+    msg.includes('high demand') ||
+    msg.includes('resource_exhausted') ||
+    msg.includes('econnreset') ||
+    msg.includes('etimedout')
+  );
+}
+
+function formatGeminiError(err: unknown): Error {
+  const anyErr = err as { status?: number; code?: number; message?: string };
+  const msg = String(anyErr?.message || err || '');
+  const lower = msg.toLowerCase();
+
+  if (lower.includes('api_key_invalid') || lower.includes('permission_denied') || anyErr?.status === 403) {
+    return new Error(
+      'La clave GEMINI_API_KEY es inválida o no tiene permisos. Verifica tu clave en Settings > Secrets o en las variables de entorno de Render.'
+    );
+  }
+  if (lower.includes('503') || lower.includes('unavailable') || lower.includes('high demand')) {
+    return new Error(
+      'Los servidores de Gemini están experimentando un pico temporal de demanda (503). Se reintentó automáticamente pero siguen saturados; por favor intenta de nuevo en unos segundos.'
+    );
+  }
+  if (lower.includes('429') || lower.includes('resource_exhausted')) {
+    return new Error(
+      'Se alcanzó el límite temporal de consultas de la API de Gemini (429). Espera unos segundos e intenta nuevamente.'
+    );
+  }
+  return new Error(msg || 'Error al consultar el asistente de Gemini.');
+}
+
+async function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function generateWithResilience(
+  ai: GoogleGenAI,
+  contents: Content[],
+  systemInstruction: string,
+  tools: Array<{ functionDeclarations: FunctionDeclaration[] }>
+) {
+  let lastError: unknown;
+
+  for (const model of GEMINI_MODELS) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        return await ai.models.generateContent({
+          model,
+          contents,
+          config: {
+            systemInstruction,
+            tools,
+          },
+        });
+      } catch (err: unknown) {
+        lastError = err;
+        if (!isTransientGeminiError(err)) {
+          throw formatGeminiError(err);
+        }
+        if (attempt === 0) {
+          const jitter = Math.floor(Math.random() * 250);
+          await sleep(650 + jitter);
+        }
+      }
+    }
+  }
+
+  throw formatGeminiError(lastError);
+}
+
 export async function runAssistantChat(
   history: Array<{ role: 'user' | 'assistant'; content: string }>,
   userMessage: string
@@ -222,14 +303,12 @@ Reglas obligatorias:
   ];
 
   for (let step = 0; step < 5; step++) {
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+    const response = await generateWithResilience(
+      ai,
       contents,
-      config: {
-        systemInstruction,
-        tools,
-      },
-    });
+      systemInstruction,
+      tools
+    );
 
     const candidateContent = response.candidates?.[0]?.content;
     const functionCalls = response.functionCalls;
