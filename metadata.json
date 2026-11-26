@@ -1,0 +1,6 @@
+{
+  "name": "BiblioAsunción",
+  "description": "Red interactiva de librerías, bibliotecas y puntos de intercambio de libros en Asunción, Paraguay con catálogo administrable, OpenStreetMap conectado a Google Maps, buscador Open Library y asistente con Gemini.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
